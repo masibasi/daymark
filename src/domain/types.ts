@@ -58,6 +58,8 @@ export interface Task {
   order?: number;
   // Past days this task was left incomplete on before being moved off (the day keeps showing it as planned, not done).
   missedOn?: ISODate[];
+  // Set only by the `assistant` Edge Function: 'chat' for an AI assistant (MCP), 'automation' for a script or scheduler (REST). Never set by the app itself.
+  source?: 'chat' | 'automation';
 }
 
 export interface TimeBlock {

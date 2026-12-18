@@ -1,6 +1,7 @@
 import { addDays, format } from 'date-fns';
 import type { Category, Project } from './types';
 import { WEEK_STARTS_ON } from './week';
+import { findByName } from '../../supabase/functions/_shared/taskCore';
 
 // Pure parser behind the quick-add field. English and Korean words work in either UI language, so nobody has to switch.
 //   tomorrow / 내일, today / 오늘, 모레, mon..sun / 월요일..일요일 (the next one), "next mon" / "다음 주 월요일" (that day next week)
@@ -37,7 +38,6 @@ const KO_TAIL = /(에|엔|까지|은|는)$/;
 
 const key = (date: Date) => format(date, 'yyyy-MM-dd');
 const clean = (token: string) => token.replace(/[,.;:!?]+$/, '');
-const norm = (text: string) => text.normalize('NFC').toLowerCase().replace(/[\s_-]+/g, '');
 
 function dateWord(raw: string): { offset: number } | { weekday: number } | undefined {
   const word = clean(raw).toLowerCase();
@@ -47,12 +47,6 @@ function dateWord(raw: string): { offset: number } | { weekday: number } | undef
     if (candidate in WEEKDAYS) return { weekday: WEEKDAYS[candidate] };
   }
   return undefined;
-}
-
-function findByName<T>(items: T[], nameOf: (item: T) => string, query: string): T | undefined {
-  const q = norm(query);
-  if (!q) return undefined;
-  return items.find((item) => norm(nameOf(item)) === q) ?? items.find((item) => norm(nameOf(item)).startsWith(q));
 }
 
 // The date a word points to: a weekday is its next occurrence (never today); "next" jumps to that day in next week.

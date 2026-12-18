@@ -1,43 +1,46 @@
-// Deno Edge Function (spike): stateless MCP server over Streamable HTTP, served at /assistant/mcp.
-// Uses the official SDK's Web-standard transport; a fresh server + transport per request (no session ids).
-// Needs verify_jwt = false (supabase/config.toml) because callers send our own tokens, not Supabase JWTs.
-import { McpServer } from 'npm:@modelcontextprotocol/sdk@1.32.2/server/mcp.js';
-import { WebStandardStreamableHTTPServerTransport } from 'npm:@modelcontextprotocol/sdk@1.32.2/server/webStandardStreamableHttp.js';
-import { z } from 'npm:zod@3.25.76';
-import { probeTomorrow } from '../_shared/sharedProbe.ts';
+// Daymark `assistant` Edge Function: lets an AI assistant or script add Tasks to, and read, the signed-in user's own Daymark.
+//   /mcp           MCP over Streamable HTTP (stateless, JSON responses); tasks are marked source 'chat'
+//   /v1/lists, /v1/folders, /v1/tasks   the same tools as REST; tasks are marked source 'automation'
+//   /health        liveness
+// Auth: `Authorization: Bearer dmk_…` personal access tokens (Settings → AI assistants). verify_jwt = false (supabase/config.toml)
+// because callers send our own tokens, not Supabase JWTs. SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are injected by Supabase.
+// This function writes with the service role, which bypasses RLS: all data access goes through userScoped() in db.ts.
+import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
+import { authenticate } from './auth.ts';
+import { type ClientLike, userScoped } from './db.ts';
+import { ApiError, errorResponse, json, unauthorized } from './http.ts';
+import { handleMcp } from './mcp.ts';
+import { handleRest } from './rest.ts';
 
-// Placeholder: real version resolves a dmk_ token hash or a Supabase OAuth JWT to a user id.
-function authenticate(req: Request): string | null {
-  return req.headers.get('authorization') === 'Bearer test-token' ? 'test-user' : null;
+let client: ClientLike | undefined;
+function serviceClient(): ClientLike {
+  if (!client) {
+    const url = Deno.env.get('SUPABASE_URL');
+    const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    if (!url || !key) throw new ApiError(500, 'server_error', 'Server is not configured.');
+    client = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } }) as unknown as ClientLike;
+  }
+  return client;
 }
 
-const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
-  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } });
-
-function buildServer(): McpServer {
-  const server = new McpServer({ name: 'daymark-assistant', version: '0.0.1' });
-  server.registerTool(
-    'ping',
-    { description: 'Echo a message back.', inputSchema: { message: z.string() }, annotations: { readOnlyHint: true } },
-    ({ message }: { message: string }) => ({ content: [{ type: 'text', text: `pong: ${message}` }] }),
-  );
-  server.registerTool(
-    'probe',
-    { description: 'Spike: calls shared code.', inputSchema: {}, annotations: { readOnlyHint: true } },
-    () => ({ content: [{ type: 'text', text: probeTomorrow() }] }),
-  );
-  return server;
-}
-
-async function handler(req: Request): Promise<Response> {
+export async function handler(req: Request, supabase: ClientLike = serviceClient()): Promise<Response> {
   const path = new URL(req.url).pathname.replace(/\/+$/, '');
   if (path.endsWith('/health')) return json(200, { ok: true });
-  if (!path.endsWith('/mcp')) return json(404, { error: 'not_found' });
-  if (!authenticate(req)) return json(401, { error: 'unauthorized' }, { 'WWW-Authenticate': 'Bearer' });
-  const server = buildServer();
-  const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-  await server.connect(transport);
-  return transport.handleRequest(req);
+  const route = /\/v1\/([a-z]+)$/.exec(path)?.[1] ?? /\/(mcp)$/.exec(path)?.[1];
+  if (!route) return json(404, { error: 'not_found', message: 'Unknown route.' });
+
+  const principal = await authenticate(req, supabase);
+  if (!principal) return unauthorized();
+  const db = userScoped(supabase, principal.userId);
+  try {
+    return route === 'mcp' ? await handleMcp(req, principal, db) : await handleRest(req, route, principal, db);
+  } catch (error) {
+    if (error instanceof ApiError) return errorResponse(error);
+    console.error('assistant error', error instanceof Error ? error.message : 'unknown');
+    return errorResponse(new ApiError(500, 'server_error', 'Something went wrong on the server.'));
+  }
 }
 
-Deno.serve(handler);
+if (import.meta.main) {
+  Deno.serve((req) => handler(req).catch((error) => (error instanceof ApiError ? errorResponse(error) : errorResponse(new ApiError(500, 'server_error', 'Something went wrong on the server.')))));
+}

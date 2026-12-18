@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
-import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { router } from 'expo-router';
 import { format } from 'date-fns';
 import { checkFeedUrl } from '@/calendar/feedUrl';
@@ -17,6 +17,8 @@ import { pickJsonText, saveTextFile } from '@/platform/files';
 import { useDaymarkStore } from '@/store/useDaymarkStore';
 import { signIn, signOut, signUp, syncNow } from '@/sync/engine';
 import { useSyncStatus } from '@/sync/syncStore';
+import { SUPABASE_URL } from '@/sync/config';
+import { canCreateTokens, createToken, listTokens, MAX_ACTIVE_TOKENS, revokeToken, type AssistantToken } from '@/sync/tokens';
 import { colors, fontFamily, radius, space, type } from '@/theme/tokens';
 import { formatDate, t, useT } from '@/i18n';
 
@@ -205,6 +207,113 @@ function CalendarsSection() {
   );
 }
 
+const copyText = (text: string) => { if (Platform.OS === 'web') void navigator.clipboard?.writeText(text).catch(() => undefined); };
+
+function CopyButton({ text, label, doneLabel }: { text: string; label: string; doneLabel: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <Pressable accessibilityRole="button" onPress={() => { copyText(text); setCopied(true); setTimeout(() => setCopied(false), 1800); }} style={({ pressed }) => [styles.button, pressed && styles.pressed]}>
+      <Text style={styles.buttonText}>{copied ? doneLabel : label}</Text>
+    </Pressable>
+  );
+}
+
+// Personal access tokens for AI assistants and scripts (the `assistant` Edge Function). Add + read only.
+function AssistantsSection() {
+  const t = useT();
+  const copy = t.settings.assistants;
+  const signedIn = useSyncStatus((state) => state.status !== 'signedOut');
+  const available = Platform.OS === 'web' && canCreateTokens();
+  const [tokens, setTokens] = useState<AssistantToken[]>([]);
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const [fresh, setFresh] = useState<string>();
+
+  const refresh = useCallback(() => { listTokens().then(setTokens).catch(() => undefined); }, []);
+  useEffect(() => { if (signedIn && available) refresh(); }, [signedIn, available, refresh]);
+
+  if (!signedIn) {
+    return <View style={styles.section}><View style={styles.row}><Text style={styles.rowTitle}>{copy.title}</Text><Text style={styles.rowHint}>{copy.signInRequired}</Text></View></View>;
+  }
+  if (!available) {
+    return <View style={styles.section}><View style={styles.row}><Text style={styles.rowTitle}>{copy.title}</Text><Text style={styles.rowHint}>{copy.webOnly}</Text></View></View>;
+  }
+
+  const create = async () => {
+    if (!name.trim()) { setError(copy.needName); return; }
+    if (tokens.length >= MAX_ACTIVE_TOKENS) { setError(copy.limit); return; }
+    setBusy(true);
+    setError(undefined);
+    try { setFresh(await createToken(name)); setName(''); refresh(); } catch { setError(copy.failed); }
+    setBusy(false);
+  };
+  const revoke = async (token: AssistantToken) => {
+    if (!(await confirmAction(copy.revokeTitle, copy.revokeConfirm(token.name), copy.revoke))) return;
+    try { await revokeToken(token.id); refresh(); } catch { setError(copy.failed); }
+  };
+
+  const endpoint = `${SUPABASE_URL}/functions/v1/assistant/mcp`;
+  const restEndpoint = `${SUPABASE_URL}/functions/v1/assistant/v1/tasks`;
+  const shown = fresh ?? '<token>';
+  const snippets = [
+    { label: copy.claudeCode, code: `claude mcp add --transport http daymark ${endpoint} --header "Authorization: Bearer ${shown}"` },
+    { label: copy.codex, code: `[mcp_servers.daymark]\nurl = "${endpoint}"\nbearer_token_env_var = "DAYMARK_TOKEN"${fresh ? `\n\n# export DAYMARK_TOKEN=${fresh}` : ''}` },
+    { label: copy.curl, code: `curl -X POST ${restEndpoint} \\\n  -H "Authorization: Bearer ${shown}" -H "Content-Type: application/json" \\\n  -d '{"title":"Buy milk","date":"${format(new Date(), 'yyyy-MM-dd')}"}'` },
+  ];
+
+  return (
+    <View style={styles.section}>
+      <View style={[styles.row, styles.rowBorder]}>
+        <Text style={styles.rowTitle}>{copy.title}</Text>
+        <Text style={styles.rowHint}>{copy.hint}</Text>
+      </View>
+      {fresh ? (
+        <View style={[styles.form, styles.rowBorder]}>
+          <Text style={styles.rowTitle}>{copy.newTokenTitle}</Text>
+          <Text selectable style={styles.code}>{fresh}</Text>
+          <Text accessibilityLiveRegion="polite" style={styles.rowHint}>{copy.newTokenNote}</Text>
+          <View style={styles.buttons}>
+            <CopyButton text={fresh} label={copy.copy} doneLabel={copy.copied} />
+            <Pressable accessibilityRole="button" onPress={() => setFresh(undefined)} style={({ pressed }) => [styles.button, pressed && styles.pressed]}><Text style={styles.buttonText}>{copy.done}</Text></Pressable>
+          </View>
+        </View>
+      ) : null}
+      <View style={[styles.form, styles.rowBorder]}>
+        <TextInput value={name} onChangeText={setName} placeholder={copy.namePlaceholder} placeholderTextColor={colors.muted} style={styles.input} maxLength={60} autoCapitalize="none" autoCorrect={false} editable={!busy} onSubmitEditing={() => { void create(); }} />
+        {error ? <Text accessibilityLiveRegion="polite" style={[styles.rowHint, styles.danger]}>{error}</Text> : null}
+        <View style={styles.buttons}>
+          <Pressable accessibilityRole="button" disabled={busy} onPress={() => { void create(); }} style={({ pressed }) => [styles.button, styles.buttonPrimary, (pressed || busy) && styles.pressed]}><Text style={[styles.buttonText, styles.buttonPrimaryText]}>{busy ? copy.creating : copy.create}</Text></Pressable>
+        </View>
+      </View>
+      <View style={[styles.row, styles.rowBorder]}>
+        <Text style={styles.rowTitle}>{copy.tokensTitle}</Text>
+        {tokens.length === 0 ? <Text style={styles.rowHint}>{copy.none}</Text> : null}
+      </View>
+      {tokens.map((token) => (
+        <View key={token.id} style={[styles.row, styles.feedRow, styles.rowBorder]}>
+          <View style={styles.rowCopy}>
+            <Text style={styles.rowTitle} numberOfLines={1}>{token.name}</Text>
+            <Text style={styles.rowHint}>{copy.created(formatDate(new Date(token.created_at), 'monthDay'))} · {token.last_used_at ? copy.lastUsed(formatDate(new Date(token.last_used_at), 'monthDay')) : copy.neverUsed}</Text>
+          </View>
+          <Pressable accessibilityRole="button" accessibilityLabel={copy.revokeName(token.name)} onPress={() => { void revoke(token); }} style={({ pressed }) => [styles.button, pressed && styles.pressed]}><Text style={[styles.buttonText, styles.danger]}>{copy.revoke}</Text></Pressable>
+        </View>
+      ))}
+      <View style={styles.form}>
+        <Text style={styles.rowTitle}>{copy.snippetsTitle}</Text>
+        <Text style={styles.rowHint}>{copy.snippetsHint}</Text>
+        {snippets.map((snippet) => (
+          <View key={snippet.label} style={styles.snippet}>
+            <Text style={styles.rowHint}>{snippet.label}</Text>
+            <Text selectable style={styles.code}>{snippet.code}</Text>
+            <View style={styles.buttons}><CopyButton text={snippet.code} label={copy.copy} doneLabel={copy.copied} /></View>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+}
+
 const markStyles: Array<{ variant: DayMarkVariant; label: 'wash' | 'ribbon' | 'glass' | 'doodle' }> = [
   { variant: 'wash', label: 'wash' },
   { variant: 'ribbon', label: 'ribbon' },
@@ -316,6 +425,7 @@ export default function SettingsScreen() {
       <ScreenHeader eyebrow={t.settings.eyebrow} title={t.settings.title} subtitle={signedIn ? t.settings.subtitleSignedIn : t.settings.subtitleLocal} />
       <AccountSection />
       <CalendarsSection />
+      <AssistantsSection />
       <AppearanceSection />
       <LanguageSection />
       <View style={styles.section}>
@@ -365,6 +475,8 @@ const styles = StyleSheet.create({
   tileLabel: { ...type.meta, color: colors.muted, textAlign: 'center', fontFamily },
   tileLabelSelected: { color: colors.ink },
   form: { padding: space.lg, gap: space.sm },
+  snippet: { gap: space.xs, marginTop: space.xs },
+  code: { ...type.meta, color: colors.ink, padding: space.sm, borderRadius: radius.md, backgroundColor: colors.canvas, borderWidth: 1, borderColor: colors.line, fontFamily: Platform.select({ web: 'ui-monospace, Menlo, monospace', ios: 'Menlo', default: 'monospace' }), ...Platform.select({ web: { wordBreak: 'break-all' } as object, default: {} }) },
   input: { minHeight: 44, paddingHorizontal: space.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas, color: colors.ink, fontSize: 16, fontFamily },
   buttons: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs, padding: space.md },

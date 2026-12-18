@@ -10,6 +10,7 @@ import { now, todayKey } from '@/domain/clock';
 import { selectFolderGroups, sortTasksByOrder } from '@/domain/selectors';
 import { applyChanges, sameData, type RemoteChange } from '@/sync/merge';
 import { setActiveLanguage, t, type Language } from '@/i18n';
+import { newId, nextOrder } from '../../supabase/functions/_shared/taskCore';
 import { initialCategories, initialEvents, initialProjects, initialTasks, initialTimeBlocks } from './mockData';
 
 // What the last delete removed, so Undo can put it back exactly (same ids, order, completedAt). Never persisted.
@@ -125,10 +126,6 @@ const LANGUAGES: Language[] = ['system', 'en', 'ko'];
 let toastCounter = 0;
 const makeToast = (message: string, undoable: boolean): Toast => ({ id: ++toastCounter, message, undoable });
 
-// Order for a task newly placed at the end of a list on a day (max + 1).
-const nextOrder = (tasks: Task[], day: string, categoryId: CategoryId, excludeId?: string) =>
-  tasks.reduce((max, task) => task.scheduledDate === day && task.categoryId === categoryId && task.id !== excludeId && task.order !== undefined ? Math.max(max, task.order) : max, -1) + 1;
-
 // Moving an incomplete task off a past day records that day as missed so the day keeps showing it (3/5 stays 3/5).
 // Moving off today or a future day is just replanning and records nothing.
 const leaveDay = (task: Task, nextDate: string | undefined): Task => {
@@ -141,13 +138,6 @@ const leaveDay = (task: Task, nextDate: string | undefined): Task => {
 
 // Same stamp toggleTask uses: real time for today, noon for a browsed day.
 const completionStamp = (day: string) => (day === todayKey() ? now() : setHours(parseISO(day), 12)).toISOString();
-
-// Globally unique: two devices may create items at the same millisecond, so ids carry random bits.
-const randomPart = () => {
-  const bytes = globalThis.crypto?.getRandomValues?.(new Uint32Array(2));
-  return bytes ? `${bytes[0].toString(36)}${bytes[1].toString(36)}` : `${Math.random().toString(36).slice(2, 10)}${Math.random().toString(36).slice(2, 6)}`;
-};
-const newId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${randomPart()}`;
 
 const nextProjectOrder = (projects: Project[]) => projects.reduce((max, project) => Math.max(max, project.order ?? -1), -1) + 1;
 

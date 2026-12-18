@@ -113,11 +113,12 @@ export function TaskRow({ task, onToggle, onMove, onDelete, onSaveRoutine, selec
             accessibilityLabel={t.tasks.editTitleOf(task.title)} style={[styles.title, styles.titleInput, complete && styles.complete]}
           />
         ) : <Animated.Text {...titleTap} style={[styles.title, { color: titleColor }]} numberOfLines={2}>{task.title}</Animated.Text>}
-        {projectTitle || isRoutine || carried ? (
+        {projectTitle || isRoutine || carried || task.source ? (
           <View style={styles.metaRow}>
             {isRoutine ? <><Ionicons name="repeat" size={12} color={colors.muted} /><Text style={styles.meta} numberOfLines={1}>{t.tasks.routine}</Text></> : null}
             {projectTitle ? <><Ionicons name="folder-outline" size={12} color={colors.muted} style={isRoutine ? styles.metaGap : undefined} /><Text style={styles.meta} numberOfLines={1}>{projectTitle}</Text></> : null}
             {carried ? <>{isRoutine || projectTitle ? <Text style={styles.meta}>·</Text> : null}<Ionicons name="return-down-back-outline" size={12} color={colors.muted} /><Text style={styles.meta} numberOfLines={1}>{carried}</Text></> : null}
+            {task.source ? <>{isRoutine || projectTitle || carried ? <Text style={styles.meta}>·</Text> : null}<Ionicons name={task.source === 'chat' ? 'chatbubble-outline' : 'flash-outline'} size={12} color={colors.muted} /><Text style={styles.meta} numberOfLines={1}>{task.source === 'chat' ? t.tasks.addedFromChat : t.tasks.addedAutomatically}</Text></> : null}
           </View>
         ) : null}
       </View>

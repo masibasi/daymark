@@ -1,6 +1,6 @@
 # Daymark for AI assistants — plan
 
-Drafted 2026-11-24 at the owner's request. Status: **approved in principle 2026-11-24; D1–D5 decided.** Nothing here is built yet.
+Drafted 2026-11-24 at the owner's request. Status: **approved in principle 2026-11-24; D1–D5 decided.** Phase 0 is done and phase 1 is built (2026-12-18) but not deployed.
 
 ## 1. Goal
 
@@ -73,7 +73,7 @@ Each phase ends verified (typecheck, web export, browser at 375 and 1280 px, end
 
 **Phase 0 result (2026-11-24, verified locally):** `@modelcontextprotocol/sdk@1.32.2` with `WebStandardStreamableHTTPServerTransport` (stateless, JSON responses) runs in Deno. `supabase/functions/assistant/` answers initialize, tools/list and tools/call through MCP Inspector 2.16, and returns 401 without a token. `verify_jwt = false` is set for this function only, in `supabase/config.toml`. The shared core goes in `supabase/functions/_shared/`: files there use `.ts`-extension relative imports and bare `date-fns`, mapped by `assistant/deno.json`. The app imports the same files extensionless, which tsc and the Metro web export both accept with no tsconfig change. Still unverified: whether `--use-api` uploads `_shared/`. The `probe` tool checks this on the first real deploy. Server code must never rely on local time.
 
-**Phase 1: personal use with tokens (Claude Code, Codex, M1 scheduler)**
+**Phase 1: personal use with tokens (Claude Code, Codex, M1 scheduler)** — **built 2026-12-18, not deployed**
 - App:
   - Extract the shared core.
   - Add `Task.source?: 'chat' | 'automation'` and its muted source line (en/ko).
@@ -85,6 +85,24 @@ Each phase ends verified (typecheck, web export, browser at 375 and 1280 px, end
   - A task added from curl, Claude Code and Codex appears in the open app within 60 s, with the right list, date, order and source line.
   - A revoked token gets 401.
   - With two test accounts (the owner creates them), account A's token can never read or write account B's rows.
+
+**Phase 1 result (2026-12-18, built, not deployed):**
+- Shared core: `supabase/functions/_shared/taskCore.ts` (`newId`, `nextOrder`, `activeLists`, `matchList`, `matchFolder`, `findByName`, `sanitizeTitle`, `isISODate`). The store and `quickAdd` import it. The spike probe files are gone; the `ping` tool returns `SHARED_CORE_VERSION`, which proves `_shared/` was bundled once deployed.
+- App: `Task.source` (optional pass-through; backup import and CSV are unaffected), the muted source line in `TaskRow`, and Settings "AI assistants" (`src/sync/tokens.ts`: create, list, revoke; web only because token creation needs Web Crypto).
+- SQL: `supabase/migrations/20261218000000_assistant.sql` (also appended to `supabase/schema.sql`): `daymark_tokens` (owner RLS; a trigger lets owners change only `revoked_at`) and `daymark_assistant_requests` (RLS on, no policies).
+- Function: `supabase/functions/assistant/` split into `index.ts` (routing), `auth.ts`, `db.ts` (`userScoped`, the only file naming the data tables), `plan.ts` (pure `planAdd`, `findDuplicate`), `service.ts`, `mcp.ts`, `rest.ts`, `http.ts`. Deno tests: 30 tests across `shared_test.ts`, `plan_test.ts`, `service_test.ts`, `db_test.ts` (every query is user-filtered) and `http_test.ts` (auth, REST, MCP through the handler). Run with `npx -y deno test --allow-all` in that folder.
+- **Placement rules.** Chat (`/mcp`): a date puts the Task on that day in the chosen list (the first list by default); no date and no folder goes to the Inbox folder. Automation (`/v1`): without a folder it always goes to the Inbox, undated, and a given `date` is ignored (the response says so); with a folder it goes to that folder and keeps the date. A folder decides the Task's list; a conflicting `list` is ignored with a note. The Inbox is an active folder titled "Inbox" (matched case-insensitively), created on first use in the chosen list.
+- **Idempotency.**
+
+| Case | Behaviour |
+|---|---|
+| `request_id` seen before (and its Task still exists) | Returns the existing Task, `duplicate: true` |
+| No `request_id`, same title + date + list + folder created by the assistant within 10 minutes | Returns the existing Task, `duplicate: true` |
+| Rate limit | At most 120 assistant-created Tasks per user in a rolling hour (429), 20 per call |
+| Batch | Every item is validated first; one bad item writes nothing |
+
+- Not verified yet: the real Supabase deploy (`_shared/` bundling with `--use-api`), real PostgREST behaviour of the `data->>scheduledDate` and `data->>source` filters, a real MCP client (Claude Code, Codex), and the app screens in a browser.
+- **Remaining owner steps:** run the migration SQL, deploy `assistant`, create a token in Settings, add it to a tool, then run the verification list above (including the two-account isolation test).
 
 **Phase 2: OAuth for ChatGPT and claude.ai**
 - Enable the OAuth server and dynamic registration in the Supabase dashboard (owner step), set the authorization path to the consent route, and build `/connect`.
