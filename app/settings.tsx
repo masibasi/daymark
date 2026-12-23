@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import type { OAuthGrant } from '@supabase/supabase-js';
 import { Ionicons } from '@expo/vector-icons';
 import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { router } from 'expo-router';
@@ -17,6 +18,8 @@ import { pickJsonText, saveTextFile } from '@/platform/files';
 import { useDaymarkStore } from '@/store/useDaymarkStore';
 import { signIn, signOut, signUp, syncNow } from '@/sync/engine';
 import { useSyncStatus } from '@/sync/syncStore';
+import { cleanClientName } from '@/domain/connect';
+import { getClient } from '@/sync/client';
 import { SUPABASE_URL } from '@/sync/config';
 import { canCreateTokens, createToken, listTokens, MAX_ACTIVE_TOKENS, revokeToken, type AssistantToken } from '@/sync/tokens';
 import { colors, fontFamily, radius, space, type } from '@/theme/tokens';
@@ -218,7 +221,58 @@ function CopyButton({ text, label, doneLabel }: { text: string; label: string; d
   );
 }
 
-// Personal access tokens for AI assistants and scripts (the `assistant` Edge Function). Add + read only.
+// Apps the user allowed on the /connect page. A failed listing (the OAuth server is off) reads the same as none.
+function ConnectedApps() {
+  const t = useT();
+  const copy = t.settings.assistants;
+  const email = useSyncStatus((state) => state.email);
+  const [grants, setGrants] = useState<OAuthGrant[]>([]);
+  const [error, setError] = useState<string>();
+
+  const load = useCallback(async () => {
+    try { return (await getClient().auth.oauth.listGrants()).data ?? []; } catch { return []; }
+  }, []);
+  useEffect(() => {
+    let stale = false;
+    setGrants([]);
+    void load().then((next) => { if (!stale) setGrants(next); });
+    return () => { stale = true; };
+  }, [email, load]);
+
+  const disconnect = async (grant: OAuthGrant, name: string) => {
+    if (!(await confirmAction(copy.disconnectTitle, copy.disconnectConfirm(name), copy.disconnect))) return;
+    setError(undefined);
+    try {
+      const { error: failure } = await getClient().auth.oauth.revokeGrant({ clientId: grant.client.id });
+      if (failure) throw failure;
+      setGrants(await load());
+    } catch { setError(copy.failed); }
+  };
+
+  return (
+    <>
+      <View style={[styles.row, styles.rowBorder]}>
+        <Text style={styles.rowTitle}>{copy.appsTitle}</Text>
+        {grants.length === 0 ? <Text style={styles.rowHint}>{copy.appsNone}</Text> : null}
+        {error ? <Text accessibilityLiveRegion="polite" style={[styles.rowHint, styles.danger]}>{error}</Text> : null}
+      </View>
+      {grants.map((grant) => {
+        const name = cleanClientName(grant.client.name) || t.connect.unnamed;
+        return (
+          <View key={grant.client.id} style={[styles.row, styles.feedRow, styles.rowBorder]}>
+            <View style={styles.rowCopy}>
+              <Text style={styles.rowTitle} numberOfLines={1}>{name}</Text>
+              <Text style={styles.rowHint}>{copy.connectedOn(formatDate(new Date(grant.granted_at), 'monthDay'))}</Text>
+            </View>
+            <Pressable accessibilityRole="button" accessibilityLabel={copy.disconnectName(name)} onPress={() => { void disconnect(grant, name); }} style={({ pressed }) => [styles.button, pressed && styles.pressed]}><Text style={[styles.buttonText, styles.danger]}>{copy.disconnect}</Text></Pressable>
+          </View>
+        );
+      })}
+    </>
+  );
+}
+
+// AI assistants (the `assistant` Edge Function): OAuth connectors, then personal access tokens. Add + read only.
 function AssistantsSection() {
   const t = useT();
   const copy = t.settings.assistants;
@@ -267,6 +321,17 @@ function AssistantsSection() {
       <View style={[styles.row, styles.rowBorder]}>
         <Text style={styles.rowTitle}>{copy.title}</Text>
         <Text style={styles.rowHint}>{copy.hint}</Text>
+      </View>
+      <View style={[styles.form, styles.rowBorder]}>
+        <Text style={styles.rowTitle}>{copy.connectorTitle}</Text>
+        <Text style={styles.rowHint}>{copy.connectorHint}</Text>
+        <Text selectable style={styles.code}>{endpoint}</Text>
+        <View style={styles.buttons}><CopyButton text={endpoint} label={copy.copy} doneLabel={copy.copied} /></View>
+      </View>
+      <ConnectedApps />
+      <View style={[styles.row, styles.rowBorder]}>
+        <Text style={styles.rowTitle}>{copy.developerTitle}</Text>
+        <Text style={styles.rowHint}>{copy.developerHint}</Text>
       </View>
       {fresh ? (
         <View style={[styles.form, styles.rowBorder]}>

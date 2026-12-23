@@ -34,7 +34,7 @@ export function AppShell({ children }: PropsWithChildren) {
 
   // Web: N opens quick add, unless a field has focus or a modifier is held. `code` so it also works under the Korean input method.
   useEffect(() => {
-    if (Platform.OS !== 'web' || pathname === '/welcome') return undefined;
+    if (Platform.OS !== 'web' || pathname === '/welcome' || pathname === '/connect') return undefined;
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || event.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       if (event.code !== 'KeyN' && event.key.toLowerCase() !== 'n') return;
@@ -82,8 +82,8 @@ export function AppShell({ children }: PropsWithChildren) {
     </View>
   );
 
-  // Full-screen first-run flow: no navigation.
-  if (pathname === '/welcome') return <View style={[styles.root, { paddingTop: insets.top }]}><View style={styles.content}>{children}<UndoToast bottom={space.lg} /></View></View>;
+  // Full-screen flows (first run, assistant consent): no navigation.
+  if (pathname === '/welcome' || pathname === '/connect') return <View style={[styles.root, { paddingTop: insets.top }]}><View style={styles.content}>{children}<UndoToast bottom={space.lg} /></View></View>;
 
   return (
     <View style={[styles.root, { paddingTop: desktop ? 0 : insets.top }]}>

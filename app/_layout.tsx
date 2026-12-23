@@ -30,7 +30,8 @@ export default function RootLayout() {
 
   useEffect(() => { if (hasHydrated) { startSync(); unlockLabsFromUrl(); } }, [hasHydrated]);
   // First run: new installs land on /welcome until they finish or skip it (existing users are marked done on migrate).
-  useEffect(() => { if (hasHydrated && !onboardingDone && pathname !== '/welcome') router.replace('/welcome'); }, [hasHydrated, onboardingDone, pathname]);
+  // /connect is exempt: assistants open it in a fresh browser, and leaving would lose the authorization request.
+  useEffect(() => { if (hasHydrated && !onboardingDone && pathname !== '/welcome' && pathname !== '/connect') router.replace('/welcome'); }, [hasHydrated, onboardingDone, pathname]);
   useEffect(registerServiceWorker, []);
   useEffect(paintDocument, []);
 
