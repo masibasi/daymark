@@ -90,6 +90,13 @@ Daymark joins a daily task list, folders, a read-only calendar and a completion 
 - Google, iCloud and Outlook calendars connect through private iCal links.
 - Events are read-only and never become tasks automatically. "Add to today" turns one into a task on purpose.
 
+### 🤖 Add tasks from an AI chat
+
+- Connect Daymark to an AI assistant such as Claude, then say "add this to my Daymark for tomorrow" mid-conversation. The task shows up in the app within about a minute.
+- Connecting takes a sign-in and one consent screen that states what the assistant can and cannot do. It can be disconnected any time in Settings.
+- Assistants can only read and add. They can't edit, complete or delete tasks, or see connected calendars.
+- Tasks without a date go to an Inbox folder instead of landing on today, and each one carries a quiet "Added from a chat" label.
+
 ### ⌨️ Small things that make it daily-usable
 
 - Quick add with `N`: "report tomorrow #study @portfolio" is filed as a step in that folder, on tomorrow, in that list.
@@ -104,6 +111,7 @@ Expo + React Native Web (TypeScript strict)<br />↓<br />Zustand store, persist
 
 - **Local-first:** the app works fully signed out and offline. An account only adds sync across devices.
 - **One selector for the Day Mark:** completion is computed only from `completedAt`, in a single selector. Every surface (Today, calendar, Reflect) draws from the same numbers.
+- **MCP server for AI assistants:** a stateless Model Context Protocol server on a Supabase Edge Function, with OAuth 2.1 for chat apps and hashed personal tokens for developer tools. It writes the same rows a device would, so the sync engine needed no changes.
 - **Document-style sync table:** every item is one JSON row keyed by `(user, kind, id)`. The schema changed many times while I used the app daily; new fields never needed a server migration, and older clients never broke.
 
 ---
@@ -114,6 +122,7 @@ Expo + React Native Web (TypeScript strict)<br />↓<br />Zustand store, persist
 - **"Projects with deadlines" became "Folders".** Real work often has no deadline. Making deadlines optional and renaming the concept fit how I actually planned.
 - **Never show what was missed.** Overdue counts and streaks were kept out on purpose. Moving a task off a day leaves a quiet trace instead of a red badge.
 - **Drag-and-drop only where it earns its place:** reordering and moving tasks within Today, dropping a task on a folder, and reordering folders. Nowhere else.
+- **AI assistants can add, not change.** Assistants read untrusted text such as emails, so a hidden instruction could reach them. With add and read access only, the worst case is an extra task I can delete. Supabase's OAuth tokens grant full access to a user's rows by default, so I added database policies that block connected apps from the tables and route them through the server.
 - **Local-first over server-first.** This added a sync engine to build, but it means the app opens instantly, works offline, and never requires an account.
 - **Kept it a web app.** I planned an App Store launch (accounts, notifications, widgets), then chose to keep using the installable web app and park the native work.
 
@@ -139,7 +148,7 @@ My role:
 - Writing specs and reviewing every change: type checks, web builds, and screenshots at phone and desktop sizes before each deploy
 - Keeping the docs as the source of truth: a PRD, design guide, architecture notes, and a decision log of 70+ entries
 
-The result was 75 small, verified commits in about six weeks, with each working state auto-deployed to GitHub Pages.
+The result so far is 80+ small, verified commits since September 2026, with each working state auto-deployed to GitHub Pages.
 
 ---
 

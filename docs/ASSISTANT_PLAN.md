@@ -1,6 +1,6 @@
 # Daymark for AI assistants — plan
 
-Drafted 2026-11-24 at the owner's request. Status: **approved in principle 2026-11-24; D1–D5 decided.** Phase 0 is done, phase 1 is live, and phase 2 (OAuth) is built (2026-12-23) but not enabled yet.
+Drafted 2026-11-24 at the owner's request. Status: **approved in principle 2026-11-24; D1–D5 decided.** Phase 0 is done, phase 1 is live, and phase 2 (OAuth) is live since 2026-12-24.
 
 ## 1. Goal
 
@@ -110,19 +110,19 @@ Each phase ends verified (typecheck, web export, browser at 375 and 1280 px, end
 - Verify the connection end to end in claude.ai (custom connector), Claude Desktop and mobile, and ChatGPT (Developer mode or Plugins). ChatGPT write-tool availability depends on the plan, so check it in the owner's account.
 - Settings lists connected apps with a revoke control, if the Supabase API exposes per-user grants; otherwise link to the right place.
 
-**Phase 2 result (2026-12-23): built, not enabled yet.** Nothing is deployed and the OAuth server is still off.
+**Phase 2 result: built 2026-12-23, live 2026-12-24.** The migration, function, consent page and OAuth server are all in place, and the owner connected an assistant through OAuth and reported it working.
 - **RLS finding.** A Supabase OAuth access token is an ordinary user JWT (role `authenticated`) plus `client_id`, and custom scopes are unsupported, so by default a connected app could read, edit and delete the user's rows through PostgREST, bypassing add/read only. `supabase/migrations/20261223000000_assistant_oauth.sql` (also in `schema.sql`) adds restrictive policies on `daymark_items`, `daymark_tokens` and `daymark_assistant_requests` that refuse any token with `client_id`. It must run before the OAuth server is enabled.
 - **Auth API.** RLS does not cover `/auth/v1`, so this was checked in the Supabase Auth source at the version our project runs (v2.200.0, 2026-12-23): `PUT /user` and the grant endpoints refuse OAuth-client tokens (`requireAuthentication`), and only `GET /user` and `/userinfo` accept them. Read from source, not tried live. `calendar-feed` also accepts such a token, though it only fetches feed links sent in the request.
 - **Function.** OAuth tokens work on `/mcp` only. Each is checked with `auth.getUser` (server side, so revocation applies at once), then needs `client_id`, matching `sub`, role `authenticated` and this project's issuer. Protected-resource metadata is at `/.well-known/oauth-protected-resource[/mcp]`, 401s point to it, and non-POST `/mcp` returns 405.
 - **App.** `/connect` (`app/connect.tsx`, checks in `src/domain/connect.ts`) is the consent page: no navigation, exempt from the first-run redirect, refuses to run in a frame, never auto-approves, warns when the return host is not a known assistant. Settings shows the connector address and connected apps; Disconnect revokes the grant. The deploy workflow also writes `connect.html` so the page returns 200.
-- **Owner steps, in this order:**
+- **Owner steps, in this order (done; repeat them for a self-hosted copy):**
   1. Run the migration in the SQL Editor.
   2. Deploy the function: `npx supabase functions deploy assistant --project-ref ojsmbjerdquvtffqrxlq --use-api`.
   3. Push, which deploys the web app.
   4. In Supabase set Site URL to `https://masibasi.github.io/daymark`.
   5. In OAuth Server set the authorization path to `/connect`, enable dynamic client registration, then enable the server.
   6. Connect from claude.ai or ChatGPT.
-- **Unverified until live:** the redirect to `https://masibasi.github.io/daymark/connect?authorization_id=…` (the Auth source joins Site URL and path as expected), discovery and registration from real clients, `offline_access` and refresh, and revocation through `getUser`.
+- **Still unverified:** ChatGPT specifically, long-lived refresh (`offline_access`), and that Disconnect refuses the next call.
 
 **Phase 3: share it**
 - Add a LICENSE to the repo (D5). The repo is public today but has no license, which legally means all rights reserved.
